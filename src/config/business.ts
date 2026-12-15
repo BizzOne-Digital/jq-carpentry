@@ -1,6 +1,6 @@
 /**
  * Single source of truth for business details.
- * NOTE: Email and service area are as provided by the client brief.
+ * Email confirmed by client (Dec 2026). Service area is still provisional.
  * Confirm both with the client before launch (see README "Pre-launch checklist").
  */
 export const business = {
@@ -9,7 +9,7 @@ export const business = {
   contactPerson: "Johan",
   phoneDisplay: "(704) 621-3201",
   phoneE164: "+17046213201",
-  email: "jqcarpentryllc44@gmsil.com",
+  email: "jqcarpentryllc44@gmail.com",
   domain: "jqcarpentry.com",
   siteUrl: process.env.NEXT_PUBLIC_SITE_URL || "https://jqcarpentry.com",
   whatsappUrl: "https://wa.me/17046213201",

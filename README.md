@@ -48,7 +48,7 @@ Client validation (Zod + RHF) → `POST /api/quote` → origin/content-type/size
 
 ## Pre-launch checklist (needs client confirmation)
 
-- [ ] **Email address** — brief says `jqcarpentryllc44@gmsil.com`. "gmsil" looks like a typo of "gmail". Confirm, then update `business.ts`.
+- [x] **Email address** — corrected to `jqcarpentryllc44@gmail.com` (confirmed by client).
 - [ ] **Service area** — "Raleigh, NC & Surrounding Areas" is provisional. Once confirmed, set `serviceAreaConfirmed: true` (adds `areaServed` to schema) and add Raleigh keywords to page metadata.
 - [ ] **Sub-service lists** on the Services page are proposed — confirm.
 - [ ] **Testimonials** — add only real, approved reviews to `testimonials.ts`.
