@@ -1,12 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { quoteSchema } from "@/lib/validation";
-import { connectToDatabase } from "@/lib/mongodb";
-import { rateLimit, hash } from "@/lib/rate-limit";
-import { sendQuoteNotification, sendCustomerConfirmation } from "@/lib/email";
-import { QuoteRequest, type QuoteRequestDoc } from "@/models/QuoteRequest";
+import { rateLimit, hash, seenRecently, forget } from "@/lib/rate-limit";
+import { isEmailConfigured, sendQuoteNotification, sendCustomerConfirmation } from "@/lib/email";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const FAIL = "We could not submit your request right now. Please call or WhatsApp us instead.";
 
 const json = (body: object, status = 200, headers: Record<string, string> = {}) =>
   NextResponse.json(body, { status, headers: { "Cache-Control": "no-store", ...headers } });
@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
 
   // Honeypot: pretend success so bots learn nothing.
   if (body && typeof body === "object" && "company" in body && (body as { company?: unknown }).company) {
-    return json({ ok: true, emailSent: false });
+    return json({ ok: true });
   }
 
   const parsed = quoteSchema.safeParse(body);
@@ -50,60 +50,43 @@ export async function POST(req: NextRequest) {
   }
   const data = parsed.data;
 
-  try {
-    await connectToDatabase();
-  } catch (err) {
-    console.error("[quote] database connection failed:", (err as Error).message);
-    return json({ ok: false, error: "We could not submit your request right now. Please call or WhatsApp us instead." }, 503);
+  const ip = clientIp(req);
+  const burst = rateLimit(`quote:ip:${ip}`, 3, 600);
+  const daily = rateLimit(`quote:ip-day:${ip}`, 10, 86_400);
+  if (!burst.allowed || !daily.allowed) {
+    const retry = String(!burst.allowed ? burst.retryAfter : daily.retryAfter);
+    return json({ ok: false, error: "Too many requests. Please wait a few minutes or contact us by phone." }, 429, { "Retry-After": retry });
   }
 
-  try {
-    const ip = clientIp(req);
-    const [burst, daily] = await Promise.all([rateLimit(`quote:ip:${ip}`, 3, 600), rateLimit(`quote:ip-day:${ip}`, 10, 86_400)]);
-    if (!burst.allowed || !daily.allowed) {
-      const retry = String(!burst.allowed ? burst.retryAfter : daily.retryAfter);
-      return json({ ok: false, error: "Too many requests. Please wait a few minutes or contact us by phone." }, 429, { "Retry-After": retry });
-    }
-
-    // Duplicate submission prevention: same email + same content within 24 hours.
-    const fingerprint = hash(`${data.email}|${data.service}|${data.message.toLowerCase().replace(/\s+/g, " ")}`);
-    const duplicate = await QuoteRequest.exists({ fingerprint, createdAt: { $gte: new Date(Date.now() - 86_400_000) } });
-    if (duplicate) {
-      return json({ ok: true, duplicate: true, emailSent: false });
-    }
-
-    const doc = await QuoteRequest.create({
-      fullName: data.fullName,
-      email: data.email,
-      phone: data.phone,
-      cityOrZip: data.cityOrZip || "",
-      service: data.service as QuoteRequestDoc["service"],
-      budget: data.budget || "",
-      timeline: data.timeline || "",
-      message: data.message,
-      consent: data.consent,
-      fingerprint,
-    });
-
-    // Optional email — submission is already saved, so failures are logged, not surfaced.
-    let emailSent = false;
-    try {
-      emailSent = await sendQuoteNotification(data);
-      if (emailSent) await QuoteRequest.updateOne({ _id: doc._id }, { $set: { emailNotified: true } });
-    } catch (err) {
-      console.error(`[quote] notification failed for request ${doc._id}:`, (err as Error).message);
-    }
-    try {
-      await sendCustomerConfirmation(data);
-    } catch (err) {
-      console.error(`[quote] customer confirmation failed for request ${doc._id}:`, (err as Error).message);
-    }
-
-    return json({ ok: true, emailSent }, 201);
-  } catch (err) {
-    console.error("[quote] save failed:", (err as Error).message);
-    return json({ ok: false, error: "We could not submit your request right now. Please call or WhatsApp us instead." }, 500);
+  if (!isEmailConfigured()) {
+    console.error("[quote] SMTP is not configured; request could not be delivered.");
+    return json({ ok: false, error: FAIL }, 503);
   }
+
+  // Duplicate prevention: same email + service + message within 24 hours.
+  const fingerprint = hash(`${data.email}|${data.service}|${data.message.toLowerCase().replace(/\s+/g, " ")}`);
+  if (seenRecently(fingerprint, 86_400)) {
+    return json({ ok: true, duplicate: true });
+  }
+
+  // No database: the business email IS the record, so success requires it to be delivered.
+  try {
+    const delivered = await sendQuoteNotification(data);
+    if (!delivered) throw new Error("SMTP did not accept the notification");
+  } catch (err) {
+    forget(fingerprint);
+    console.error("[quote] business notification failed:", (err as Error).message);
+    return json({ ok: false, error: FAIL }, 502);
+  }
+
+  // Customer confirmation is a courtesy: failure is logged, the request still succeeded.
+  try {
+    await sendCustomerConfirmation(data);
+  } catch (err) {
+    console.error("[quote] customer confirmation failed:", (err as Error).message);
+  }
+
+  return json({ ok: true }, 200);
 }
 
 export function GET() {

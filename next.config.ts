@@ -17,7 +17,6 @@ const nextConfig: NextConfig = {
     qualities: [70, 75, 80],
     deviceSizes: [640, 750, 828, 1080, 1280, 1600, 1920, 2400],
   },
-  serverExternalPackages: ["mongoose"],
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },
