@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { quoteSchema } from "@/lib/validation";
 import { connectToDatabase } from "@/lib/mongodb";
 import { rateLimit, hash } from "@/lib/rate-limit";
-import { sendQuoteNotification } from "@/lib/email";
+import { sendQuoteNotification, sendCustomerConfirmation } from "@/lib/email";
 import { QuoteRequest, type QuoteRequestDoc } from "@/models/QuoteRequest";
 
 export const runtime = "nodejs";
@@ -92,6 +92,11 @@ export async function POST(req: NextRequest) {
       if (emailSent) await QuoteRequest.updateOne({ _id: doc._id }, { $set: { emailNotified: true } });
     } catch (err) {
       console.error(`[quote] notification failed for request ${doc._id}:`, (err as Error).message);
+    }
+    try {
+      await sendCustomerConfirmation(data);
+    } catch (err) {
+      console.error(`[quote] customer confirmation failed for request ${doc._id}:`, (err as Error).message);
     }
 
     return json({ ok: true, emailSent }, 201);
